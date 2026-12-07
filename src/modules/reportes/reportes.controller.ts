@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Request, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Query, Request, UseGuards } from '@nestjs/common';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -31,5 +31,13 @@ export class ReportesController {
   @Get('jugador')
   obtenerReporteJugador(@Query() filtros: ConsultarReporteJugadorDto, @Request() req: any) {
     return this.reportesService.obtenerReporteJugador(filtros, req.user);
+  }
+
+  @Get('jugador/:jugadorId/opciones-historial')
+  obtenerOpcionesHistorialJugador(
+    @Param('jugadorId', ParseIntPipe) jugadorId: number,
+    @Request() req: any,
+  ) {
+    return this.reportesService.obtenerOpcionesHistorialJugador(jugadorId, req.user);
   }
 }

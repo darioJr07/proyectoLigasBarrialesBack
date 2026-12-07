@@ -118,6 +118,66 @@ describe('ReportesService', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it('ofrece para el historial solo campeonatos de la liga del directivo', async () => {
+    const jugador = { id: 30, nombre: 'Jugador', cedula: '123', equipoId: 10, equipo: { nombre: 'Actual' } };
+    const campeonatoPropio = {
+      ...campeonato,
+      fechaInicio: new Date('2026-01-01'),
+      fechaFin: new Date('2026-12-31'),
+      estado: 'en_curso',
+    };
+    const campeonatoAjeno = {
+      ...campeonatoPropio,
+      id: 8,
+      ligaId: 9,
+      liga: { nombre: 'Otra liga' },
+    };
+    const { servicio } = crearServicio({
+      jugadores: { findOne: jest.fn().mockResolvedValue(jugador) },
+      habilitaciones: {
+        count: jest.fn().mockResolvedValue(0),
+        find: jest.fn().mockResolvedValue([
+          { id: 1, jugadorId: 30, campeonatoId: 7, campeonato: campeonatoPropio },
+          { id: 2, jugadorId: 30, campeonatoId: 8, campeonato: campeonatoAjeno },
+        ]),
+      },
+    });
+
+    const resultado = await servicio.obtenerOpcionesHistorialJugador(
+      30,
+      { role: 'directivo_liga', ligaId: 2 },
+    );
+
+    expect(resultado.jugador).toMatchObject({ id: 30, equipoActual: 'Actual' });
+    expect(resultado.campeonatos).toHaveLength(1);
+    expect(resultado.campeonatos[0]).toMatchObject({ id: 7, ligaId: 2 });
+  });
+
+  it('impide abrir el historial dedicado de un jugador ajeno al dirigente', async () => {
+    const { servicio } = crearServicio({
+      jugadores: { findOne: jest.fn().mockResolvedValue({ id: 30, equipoId: 20 }) },
+      habilitaciones: {
+        count: jest.fn().mockResolvedValue(0),
+        find: jest.fn().mockResolvedValue([{
+          id: 1,
+          jugadorId: 30,
+          campeonatoId: 7,
+          campeonato,
+          equipoId: 20,
+          estado: 'habilitado',
+          activo: true,
+        }]),
+      },
+    });
+
+    await expect(
+      servicio.obtenerOpcionesHistorialJugador(
+        30,
+        { role: 'dirigente_equipo', ligaId: 2, equipoId: 10 },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('resume partidos, rendimiento y goleadores sin modificar datos', async () => {
     const equipoLocal = { id: 10, nombre: 'Local' };
     const equipoVisitante = { id: 20, nombre: 'Visitante' };

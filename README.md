@@ -34,7 +34,7 @@ Actualizacion 12/11/2026: `jugador-campeonatos` distingue solicitudes normales y
 - `transferencias`: doble aprobacion de transferencias.
 - `partidos`: fixture, partidos y resultados.
 - `goles`: registro de goles.
-- `reportes`: consultas de solo lectura por campeonato, equipo y jugador, protegidas por rol, liga y pertenencia del dirigente.
+- `reportes`: consultas de solo lectura por campeonato, equipo y jugador, incluido el selector seguro para el historial visual; protegidas por rol, liga y pertenencia del dirigente.
 - `acta-partido`: acta, alineacion, informe e incidencias.
 - `sanciones`: reglas, sanciones, apelaciones y arrastres.
 - `tesoreria`: cobros, movimientos, cuenta consolidada, libro de caja, configuración de vocalía, inicio operativo, conciliaciones y cierre definitivo por campeonato.
@@ -151,7 +151,7 @@ Existe cobertura automatizada para los flujos criticos de jugadores, habilitacio
 - `partidos-alineacion-goleadores.spec.ts`: goleadores participantes, jugador que no jugó y compatibilidad histórica sin planilla digital.
 - Las suites adicionales cubren reingresos, dorsales por etapa, programacion semanal, solicitudes de horario, sanciones, continuidad e historial de goleadores.
 - `notificaciones.service.spec.ts` y las pruebas integradas verifican aislamiento por usuario, destinatarios por liga/equipo, solicitudes de horario, programacion semanal y sanciones vinculadas al equipo actual del jugador.
-- Resultado del 22/11/2026: 14 suites y 72 pruebas aprobadas.
+- Resultado vigente del 24/11/2026: 14 suites y 74 pruebas aprobadas.
 - Las pruebas usan mocks; no acceden a la base de datos y `tsconfig.build.json` excluye `**/*spec.ts` del build productivo.
 
 Ejecución completa:

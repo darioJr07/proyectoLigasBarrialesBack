@@ -424,6 +424,73 @@ export class ReportesService {
     };
   }
 
+  async obtenerOpcionesHistorialJugador(jugadorId: number, usuario: any) {
+    const jugador = await this.jugadores.findOne({ where: { id: jugadorId } });
+    if (!jugador) throw new NotFoundException('El jugador seleccionado no existe.');
+
+    const habilitaciones = await this.habilitaciones.find({
+      where: { jugadorId },
+      order: { fechaInscripcion: 'DESC', id: 'DESC' },
+    });
+    if (!habilitaciones.length) {
+      throw new NotFoundException('El jugador no tiene historial de habilitaciones.');
+    }
+
+    let habilitacionesVisibles = habilitaciones;
+    if (usuario?.role === 'directivo_liga') {
+      habilitacionesVisibles = habilitaciones.filter((item) =>
+        Number(item.campeonato?.ligaId) === Number(usuario.ligaId),
+      );
+    }
+
+    if (usuario?.role === 'dirigente_equipo') {
+      const perteneceActualmente = Number(jugador.equipoId) === Number(usuario.equipoId)
+        || habilitaciones.some((item) =>
+          item.activo && ['habilitado', 'pendiente'].includes(item.estado)
+          && Number(item.equipoId) === Number(usuario.equipoId),
+        );
+      if (!perteneceActualmente) {
+        throw new ForbiddenException('Solo puede consultar jugadores de su equipo.');
+      }
+      habilitacionesVisibles = habilitaciones.filter((item) =>
+        !usuario.ligaId || Number(item.campeonato?.ligaId) === Number(usuario.ligaId),
+      );
+    }
+
+    const campeonatos = [...new Map(
+      habilitacionesVisibles
+        .filter((item) => !!item.campeonato)
+        .map((item) => [item.campeonatoId, item.campeonato]),
+    ).values()]
+      .sort((a, b) =>
+        new Date(b.fechaInicio).getTime() - new Date(a.fechaInicio).getTime() || b.id - a.id,
+      )
+      .map((campeonato) => ({
+        id: campeonato.id,
+        nombre: campeonato.nombre,
+        ligaId: campeonato.ligaId,
+        ligaNombre: campeonato.liga?.nombre ?? 'Liga',
+        fechaInicio: campeonato.fechaInicio,
+        fechaFin: campeonato.fechaFin,
+        estado: campeonato.estado,
+      }));
+
+    if (!campeonatos.length) {
+      throw new ForbiddenException('No tiene acceso al historial de este jugador.');
+    }
+
+    return {
+      jugador: {
+        id: jugador.id,
+        nombre: jugador.nombre,
+        cedula: jugador.cedula ?? '',
+        imagen: jugador.imagen ?? null,
+        equipoActual: jugador.equipo?.nombre ?? 'Sin equipo',
+      },
+      campeonatos,
+    };
+  }
+
   async obtenerReporteJugador(filtros: ConsultarReporteJugadorDto, usuario: any) {
     const campeonato = await this.obtenerCampeonatoSeguro(filtros.campeonatoId, usuario);
     const categoria = await this.obtenerCategoriaSegura(filtros.categoriaId, campeonato.id);
@@ -569,6 +636,9 @@ export class ReportesService {
       fecha: item.fechaSolicitud,
       estadoOrigen: item.estadoEquipoOrigen,
       estadoDirectivo: item.estadoDirectivo,
+      fechaDecisionOrigen: item.fechaAprobacionOrigen,
+      fechaDecisionDirectivo: item.fechaAprobacionDirectivo,
+      observaciones: item.observaciones ?? '',
     }));
     const cambiosDetalle = cambiosReporte.map((item) => ({
       id: item.id,
@@ -603,12 +673,23 @@ export class ReportesService {
     const lineaTiempo = [
       ...habilitacionesDetalle.flatMap((item) => {
         const eventos: any[] = [{
-          id: `habilitacion-${item.id}`,
+          id: `habilitacion-solicitud-${item.id}`,
           fecha: item.fechaSolicitud,
           tipo: 'habilitacion',
           titulo: item.tipoSolicitud === 'reingreso' ? 'Solicitud de reingreso' : 'Solicitud de habilitacion',
           detalle: `${item.equipoNombre} · #${item.dorsal} · ${item.estado}`,
         }];
+        if (item.fechaAprobacion) eventos.push({
+          id: `habilitacion-decision-${item.id}`,
+          fecha: item.fechaAprobacion,
+          tipo: item.estado === 'rechazado' ? 'rechazo' : 'habilitacion',
+          titulo: item.estado === 'rechazado'
+            ? 'Solicitud de habilitacion rechazada'
+            : 'Habilitacion aprobada',
+          detalle: `${item.equipoNombre} · #${item.dorsal}${
+            item.estado === 'rechazado' && item.motivoBaja ? ` · ${item.motivoBaja}` : ''
+          }`,
+        });
         if (item.fechaBaja) eventos.push({
           id: `baja-${item.id}`,
           fecha: item.fechaBaja,
@@ -618,13 +699,34 @@ export class ReportesService {
         });
         return eventos;
       }),
-      ...transferenciasDetalle.map((item) => ({
-        id: `transferencia-${item.id}`,
-        fecha: item.fecha,
-        tipo: 'transferencia',
-        titulo: 'Solicitud de transferencia',
-        detalle: `${item.equipoOrigen} → ${item.equipoDestino} · ${item.estadoDirectivo}`,
-      })),
+      ...transferenciasDetalle.flatMap((item) => {
+        const eventos: any[] = [{
+          id: `transferencia-solicitud-${item.id}`,
+          fecha: item.fecha,
+          tipo: 'transferencia',
+          titulo: 'Solicitud de transferencia',
+          detalle: `${item.equipoOrigen} → ${item.equipoDestino}`,
+        }];
+        if (item.fechaDecisionOrigen) eventos.push({
+          id: `transferencia-origen-${item.id}`,
+          fecha: item.fechaDecisionOrigen,
+          tipo: item.estadoOrigen === 'rechazado' ? 'rechazo' : 'transferencia',
+          titulo: item.estadoOrigen === 'rechazado'
+            ? 'Transferencia rechazada por el equipo de origen'
+            : 'Transferencia aprobada por el equipo de origen',
+          detalle: `${item.equipoOrigen} → ${item.equipoDestino}`,
+        });
+        if (item.fechaDecisionDirectivo) eventos.push({
+          id: `transferencia-directivo-${item.id}`,
+          fecha: item.fechaDecisionDirectivo,
+          tipo: item.estadoDirectivo === 'rechazado' ? 'rechazo' : 'transferencia',
+          titulo: item.estadoDirectivo === 'rechazado'
+            ? 'Transferencia rechazada por el directivo'
+            : 'Transferencia aprobada por el directivo',
+          detalle: `${item.equipoOrigen} → ${item.equipoDestino}`,
+        });
+        return eventos;
+      }),
       ...movimientosCategoria.filter((movimiento) => habilitacionesReporte.some((habilitacion) =>
         habilitacion.equipoId === movimiento.equipoId
         && this.fechaDentroVigenciaHabilitacion(movimiento.fecha, habilitacion),
@@ -635,13 +737,23 @@ export class ReportesService {
         titulo: item.motivo === 'ascenso' ? 'Ascenso de categoria' : 'Descenso de categoria',
         detalle: `${item.categoriaOrigenNombre} → ${item.categoriaDestinoNombre}`,
       })),
-      ...cambiosDetalle.map((item) => ({
-        id: `dorsal-${item.id}`,
-        fecha: item.fecha,
-        tipo: 'dorsal',
-        titulo: 'Cambio de dorsal',
-        detalle: `#${item.dorsalAnterior} → #${item.dorsalNuevo} · ${item.etapa}, jornada ${item.jornadaDesde}`,
-      })),
+      ...cambiosDetalle.flatMap((item) => {
+        const eventos: any[] = [{
+          id: `dorsal-${item.id}`,
+          fecha: item.fecha,
+          tipo: 'dorsal',
+          titulo: 'Cambio de dorsal',
+          detalle: `#${item.dorsalAnterior} → #${item.dorsalNuevo} · ${item.etapa}, jornada ${item.jornadaDesde}`,
+        }];
+        if (item.fechaAnulacion) eventos.push({
+          id: `dorsal-anulacion-${item.id}`,
+          fecha: item.fechaAnulacion,
+          tipo: 'dorsal',
+          titulo: 'Cambio de dorsal anulado',
+          detalle: `#${item.dorsalNuevo} · ${item.etapa}`,
+        });
+        return eventos;
+      }),
       ...golesDetalle.map((item) => ({
         id: `gol-${item.id}`,
         fecha: item.fecha,
