@@ -38,7 +38,7 @@ export class CreateGolDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
-  @Max(120)
+  @Max(240)
   minuto?: number;
 
   /**

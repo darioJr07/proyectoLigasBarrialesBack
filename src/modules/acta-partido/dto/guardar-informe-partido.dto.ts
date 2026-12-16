@@ -38,7 +38,7 @@ export class IncidenciaItemDto {
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(120)
+  @Max(240)
   minuto?: number;
 
   @IsOptional()
@@ -81,7 +81,7 @@ export class GuardarInformePartidoDto {
   /** ID del equipo al que pertenece el vocal (para trazabilidad/sanciones) */
   @IsOptional()
   @IsInt()
-  vocalEquipoId?: number;
+  vocalEquipoId?: number | null;
 
   /**
    * Si true → cambia el estado del informe a 'enviado_tribunal'.

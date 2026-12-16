@@ -73,6 +73,21 @@ export class RegistrarResultadoDto {
   @IsOptional()
   sancionado?: 'ninguno' | 'local' | 'visitante';
 
+  /** Anula puntos del marcador sin cambiar victoria/empate/derrota ni adjudicarlos al rival. */
+  @IsIn(['ninguno', 'local', 'visitante', 'ambos'])
+  @IsOptional()
+  puntosAnulados?: 'ninguno' | 'local' | 'visitante' | 'ambos';
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(500)
+  motivoAnulacionPuntos?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(150)
+  referenciaResolucionPuntos?: string;
+
   /**
    * Se usa únicamente cuando el resultado administrativo corresponde a un
    * equipo expulsado. El rival sí cumple suspensiones por partido.

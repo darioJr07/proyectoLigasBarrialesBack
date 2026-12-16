@@ -14,9 +14,10 @@ import { PublicoController } from './publico.controller';
 import { PublicoService } from './publico.service';
 import { EtapaCompetencia } from '../partidos/entities/etapa-competencia.entity';
 import { JugadorCampeonato } from '../jugador-campeonatos/entities/jugador-campeonato.entity';
+import { VocaliaEvento, VocaliaJugador, VocaliaSesion } from '../vocalias/entities/vocalia-en-vivo.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Liga, Campeonato, Categoria, Equipo, Partido, Sancion, ReglaSancion, Jugador, EtapaCompetencia, JugadorCampeonato]), TablaPosicionesModule, GolesModule],
+  imports: [TypeOrmModule.forFeature([Liga, Campeonato, Categoria, Equipo, Partido, Sancion, ReglaSancion, Jugador, EtapaCompetencia, JugadorCampeonato, VocaliaSesion, VocaliaEvento, VocaliaJugador]), TablaPosicionesModule, GolesModule],
   controllers: [PublicoController],
   providers: [PublicoService],
 })

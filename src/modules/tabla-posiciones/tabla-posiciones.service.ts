@@ -110,25 +110,34 @@ export class TablaPosicionesService {
 
       const gl = partido.golesLocal ?? 0;
       const gv = partido.golesVisitante ?? 0;
+      const anulaLocal = partido.puntosAnulados === 'local' || partido.puntosAnulados === 'ambos';
+      const anulaVisitante = partido.puntosAnulados === 'visitante' || partido.puntosAnulados === 'ambos';
+      if (partido.noPresentacion === 'ambos') {
+        if (local) { local.pj++; local.pp++; }
+        if (visitante) { visitante.pj++; visitante.pp++; }
+        continue;
+      }
       if (local) {
         local.gf += gl; local.gc += gv; local.pj++;
+        if (anulaLocal) local.tieneSancion = true;
         if (partido.sancionado === 'local') {
           local.tieneSancion = true; local.pp++;
         } else if (partido.sancionado === 'visitante' || gl > gv) {
-          local.pg++; local.puntos += 3;
+          local.pg++; if (!anulaLocal) local.puntos += 3;
         } else if (gl === gv) {
-          local.pe++; local.puntos += 1;
+          local.pe++; if (!anulaLocal) local.puntos += 1;
         } else local.pp++;
         local.puntos += partido.bonificacionLocal ?? 0;
       }
       if (visitante) {
         visitante.gf += gv; visitante.gc += gl; visitante.pj++;
+        if (anulaVisitante) visitante.tieneSancion = true;
         if (partido.sancionado === 'visitante') {
           visitante.tieneSancion = true; visitante.pp++;
         } else if (partido.sancionado === 'local' || gv > gl) {
-          visitante.pg++; visitante.puntos += 3;
+          visitante.pg++; if (!anulaVisitante) visitante.puntos += 3;
         } else if (gv === gl) {
-          visitante.pe++; visitante.puntos += 1;
+          visitante.pe++; if (!anulaVisitante) visitante.puntos += 1;
         } else visitante.pp++;
         visitante.puntos += partido.bonificacionVisitante ?? 0;
       }

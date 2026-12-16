@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Campeonato } from '../campeonatos/entities/campeonato.entity';
@@ -17,6 +17,7 @@ import { ConsultarReporteEquipoDto } from './dto/consultar-reporte-equipo.dto';
 import { ConsultarReporteJugadorDto } from './dto/consultar-reporte-jugador.dto';
 import { ActaAlineacion } from '../acta-partido/entities/acta-alineacion.entity';
 import { ActaIncidencia } from '../acta-partido/entities/acta-incidencia.entity';
+import { ConsultarTendenciasDto } from './dto/consultar-tendencias.dto';
 
 export interface RendimientoEquipo {
   equipoId: number;
@@ -58,9 +59,47 @@ export class ReportesService {
     @InjectRepository(ActaIncidencia) private readonly incidencias: Repository<ActaIncidencia>,
   ) {}
 
+  async obtenerCampeonatosComparativa(ligaId: number, usuario: any) {
+    if (usuario?.role !== 'master' && Number(usuario?.ligaId) !== Number(ligaId)) {
+      throw new ForbiddenException('No puede consultar campeonatos de otra liga.');
+    }
+    const campeonatos = await this.campeonatos.find({
+      where: [
+        { ligaId, activo: true, estado: In(['inscripcion_abierta', 'en_curso', 'finalizado']) },
+        { ligaId, activo: false, estado: 'finalizado' },
+      ],
+      order: { fechaInicio: 'DESC', id: 'DESC' },
+    });
+    return campeonatos.map((campeonato) => ({
+      id: campeonato.id,
+      nombre: campeonato.nombre,
+      fechaInicio: campeonato.fechaInicio,
+      fechaFin: campeonato.fechaFin,
+      estado: campeonato.estado,
+      activo: campeonato.activo,
+    }));
+  }
+
   async obtenerReporteCampeonato(filtros: ConsultarReporteCampeonatoDto, usuario: any) {
+    return this.construirReporteCampeonato(filtros, usuario, false);
+  }
+
+  async obtenerReporteCampeonatoComparativa(filtros: ConsultarReporteCampeonatoDto, usuario: any) {
+    return this.construirReporteCampeonato(filtros, usuario, true);
+  }
+
+  private async construirReporteCampeonato(
+    filtros: ConsultarReporteCampeonatoDto,
+    usuario: any,
+    incluirFinalizadoInactivo: boolean,
+  ) {
     const campeonato = await this.campeonatos.findOne({
-      where: { id: filtros.campeonatoId, activo: true },
+      where: incluirFinalizadoInactivo
+        ? [
+            { id: filtros.campeonatoId, activo: true, estado: In(['inscripcion_abierta', 'en_curso', 'finalizado']) },
+            { id: filtros.campeonatoId, activo: false, estado: 'finalizado' },
+          ]
+        : { id: filtros.campeonatoId, activo: true },
     });
     if (!campeonato) throw new NotFoundException('El campeonato seleccionado no existe.');
     this.validarLiga(campeonato, usuario);
@@ -89,6 +128,13 @@ export class ReportesService {
       order: { jornada: 'ASC', id: 'ASC' },
     });
 
+    // Participación en el fixture, incluso si el equipo aún no jugó.
+    // Evita confundir inscripciones vigentes sin partidos en esta etapa con
+    // equipos que sí están programados al comparar dos etapas.
+    const equiposConFixture = [...new Set(partidos.flatMap((partido) =>
+      [partido.equipoLocalId, partido.equipoVisitanteId].filter((id): id is number => id != null),
+    ))];
+
     const equipos = await this.inicializarEquipos(campeonato.id, categoria?.id, partidos);
     let totalGoles = 0;
     for (const partido of partidos) {
@@ -99,8 +145,8 @@ export class ReportesService {
       const golesLocal = Number(partido.golesLocal ?? 0);
       const golesVisitante = Number(partido.golesVisitante ?? 0);
       totalGoles += golesLocal + golesVisitante;
-      this.registrarPartido(local, golesLocal, golesVisitante, partido.sancionado === 'local', partido.sancionado === 'visitante');
-      this.registrarPartido(visitante, golesVisitante, golesLocal, partido.sancionado === 'visitante', partido.sancionado === 'local');
+      this.registrarPartido(local, golesLocal, golesVisitante, partido.sancionado === 'local', partido.sancionado === 'visitante', partido.noPresentacion === 'ambos');
+      this.registrarPartido(visitante, golesVisitante, golesLocal, partido.sancionado === 'visitante', partido.sancionado === 'local', partido.noPresentacion === 'ambos');
     }
 
     const rendimiento = [...equipos.values()]
@@ -155,8 +201,118 @@ export class ReportesService {
         sancionesActivas,
       },
       estadosPartidos: estados,
+      equiposConFixture,
       rendimientoEquipos: rendimiento,
       goleadores,
+    };
+  }
+
+  async obtenerTendencias(filtros: ConsultarTendenciasDto, usuario: any) {
+    const campeonato = await this.obtenerCampeonatoSeguro(filtros.campeonatoId, usuario);
+    const categoria = await this.obtenerCategoriaSegura(filtros.categoriaId, campeonato.id);
+    const etapas = await this.obtenerEtapas(campeonato.id, categoria?.id);
+    const etapa = filtros.etapa?.trim() || null;
+    if (etapa && !etapas.includes(etapa)) {
+      throw new NotFoundException('La etapa no pertenece a los filtros seleccionados.');
+    }
+    if (filtros.equipoId && !etapa) {
+      throw new BadRequestException('Seleccione una etapa antes de filtrar por equipo.');
+    }
+
+    const where: any = { campeonatoId: campeonato.id, activo: true };
+    if (categoria) where.categoriaId = categoria.id;
+    if (etapa) where.etapa = etapa;
+    const partidos = etapa ? await this.partidos.find({ where, order: { jornada: 'ASC', id: 'ASC' } }) : [];
+
+    const equipos = new Map<number, string>();
+    for (const partido of partidos) {
+      if (partido.equipoLocalId) equipos.set(partido.equipoLocalId, partido.equipoLocal?.nombre ?? `Equipo #${partido.equipoLocalId}`);
+      if (partido.equipoVisitanteId) equipos.set(partido.equipoVisitanteId, partido.equipoVisitante?.nombre ?? `Equipo #${partido.equipoVisitanteId}`);
+    }
+    if (filtros.equipoId && !equipos.has(filtros.equipoId)) {
+      throw new NotFoundException('El equipo no tiene partidos en la etapa seleccionada.');
+    }
+
+    type FilaJornada = {
+      jornada: number; partidos: number; jugados: number; pendientes: number; cancelados: number;
+      goles: number; gf: number; gc: number; pg: number; pe: number; pp: number;
+    };
+    const porJornada = new Map<number, FilaJornada>();
+    for (const partido of partidos) {
+      const esLocal = partido.equipoLocalId === filtros.equipoId;
+      const esVisitante = partido.equipoVisitanteId === filtros.equipoId;
+      if (filtros.equipoId && !esLocal && !esVisitante) continue;
+      const fila = porJornada.get(partido.jornada) ?? {
+        jornada: partido.jornada, partidos: 0, jugados: 0, pendientes: 0, cancelados: 0,
+        goles: 0, gf: 0, gc: 0, pg: 0, pe: 0, pp: 0,
+      };
+      fila.partidos++;
+      if (partido.estado === 'cancelado') fila.cancelados++;
+      else if (partido.estado === 'jugado') {
+        fila.jugados++;
+        const golesLocal = Number(partido.golesLocal ?? 0);
+        const golesVisitante = Number(partido.golesVisitante ?? 0);
+        fila.goles += golesLocal + golesVisitante;
+        if (filtros.equipoId) {
+          const registro = {
+            equipoId: filtros.equipoId, equipoNombre: equipos.get(filtros.equipoId) ?? '',
+            pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0,
+          };
+          this.registrarPartido(
+            registro,
+            esLocal ? golesLocal : golesVisitante,
+            esLocal ? golesVisitante : golesLocal,
+            partido.sancionado === (esLocal ? 'local' : 'visitante'),
+            partido.sancionado === (esLocal ? 'visitante' : 'local'),
+            partido.noPresentacion === 'ambos',
+          );
+          fila.gf += registro.gf;
+          fila.gc += registro.gc;
+          fila.pg += registro.pg;
+          fila.pe += registro.pe;
+          fila.pp += registro.pp;
+        }
+      } else if (['programado', 'en_juego', 'suspendido'].includes(partido.estado)) fila.pendientes++;
+      porJornada.set(partido.jornada, fila);
+    }
+
+    let jugadosAcumulados = 0;
+    let golesAcumulados = 0;
+    let ganadosAcumulados = 0;
+    const jornadas = [...porJornada.values()].sort((a, b) => a.jornada - b.jornada).map((fila) => {
+      jugadosAcumulados += fila.jugados;
+      golesAcumulados += fila.goles;
+      ganadosAcumulados += fila.pg;
+      return {
+        ...fila,
+        promedioGoles: fila.jugados ? this.redondear(fila.goles / fila.jugados) : null,
+        golesFavorPorPartido: filtros.equipoId && fila.jugados ? this.redondear(fila.gf / fila.jugados) : null,
+        golesContraPorPartido: filtros.equipoId && fila.jugados ? this.redondear(fila.gc / fila.jugados) : null,
+        victoriasAcumuladasPorcentaje: filtros.equipoId && jugadosAcumulados
+          ? this.redondear((ganadosAcumulados / jugadosAcumulados) * 100) : null,
+        jugadosAcumulados,
+        golesAcumulados,
+      };
+    });
+
+    return {
+      contexto: {
+        ligaId: campeonato.ligaId,
+        ligaNombre: campeonato.liga?.nombre ?? 'Liga',
+        campeonatoId: campeonato.id,
+        campeonatoNombre: campeonato.nombre,
+        categoriaId: categoria?.id ?? null,
+        categoriaNombre: categoria?.nombre ?? 'Todas las categorías',
+        etapa,
+        equipoId: filtros.equipoId ?? null,
+        equipoNombre: filtros.equipoId ? equipos.get(filtros.equipoId) ?? null : null,
+      },
+      opciones: {
+        etapas,
+        equipos: [...equipos].map(([id, nombre]) => ({ id, nombre }))
+          .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
+      },
+      jornadas,
     };
   }
 
@@ -203,7 +359,7 @@ export class ReportesService {
         rendimiento.gc += gc;
         const sancionado = partido.sancionado === (esLocal ? 'local' : 'visitante');
         const rivalSancionado = partido.sancionado === (esLocal ? 'visitante' : 'local');
-        if (sancionado) resultado = 'perdido';
+        if (partido.noPresentacion === 'ambos' || sancionado) resultado = 'perdido';
         else if (rivalSancionado || gf > gc) resultado = 'ganado';
         else if (gf === gc) resultado = 'empatado';
         else resultado = 'perdido';
@@ -907,7 +1063,7 @@ export class ReportesService {
     goles: Gol[];
   }) {
     const partidos = params.partidos.filter((partido) => {
-      if (partido.estado !== 'jugado' || partido.resultadoAdministrativoPorExpulsion) return false;
+      if (partido.estado !== 'jugado' || partido.resultadoAdministrativoPorExpulsion || (partido.noPresentacion && partido.noPresentacion !== 'ninguno')) return false;
       if (params.equipoId
         && partido.equipoLocalId !== params.equipoId
         && partido.equipoVisitanteId !== params.equipoId) return false;
@@ -1181,11 +1337,12 @@ export class ReportesService {
     golesContra: number,
     sancionado: boolean,
     rivalSancionado: boolean,
+    ambosAusentes = false,
   ): void {
     equipo.pj++;
     equipo.gf += golesFavor;
     equipo.gc += golesContra;
-    if (sancionado) equipo.pp++;
+    if (ambosAusentes || sancionado) equipo.pp++;
     else if (rivalSancionado || golesFavor > golesContra) equipo.pg++;
     else if (golesFavor === golesContra) equipo.pe++;
     else equipo.pp++;

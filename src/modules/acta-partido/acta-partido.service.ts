@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -21,6 +22,7 @@ import { SancionPartidoExcluido } from '../sanciones/entities/sancion-partido-ex
 import { VocaliaPartido } from '../partidos/entities/vocalia-partido.entity';
 import { CambiosDorsalService } from '../jugador-campeonatos/cambios-dorsal.service';
 import { ActaAlineacionJugadorDto } from './dto/acta-alineacion-jugador.dto';
+import { VocaliaSesion } from '../vocalias/entities/vocalia-en-vivo.entity';
 
 @Injectable()
 export class ActaPartidoService {
@@ -50,7 +52,17 @@ export class ActaPartidoService {
     @InjectRepository(VocaliaPartido)
     private readonly vocaliaRepo: Repository<VocaliaPartido>,
     private readonly cambiosDorsalService: CambiosDorsalService,
+    @Optional() @InjectRepository(VocaliaSesion)
+    private readonly vocaliaSesiones?: Repository<VocaliaSesion>,
   ) {}
+
+  private async asegurarSinVocaliaAbierta(partidoId: number, desdeVocalia: boolean): Promise<void> {
+    if (desdeVocalia || !this.vocaliaSesiones) return;
+    const sesion = await this.vocaliaSesiones.findOne({ where: { partidoId } });
+    if (sesion && sesion.estado !== 'cerrada') {
+      throw new BadRequestException('Este partido tiene una vocalía en vivo abierta. Registra o corrige los datos desde esa pantalla.');
+    }
+  }
 
   private sancionTemporalVigente(sancion: Sancion): boolean {
     if (!sancion.fechaFinSuspension) return true;
@@ -67,11 +79,11 @@ export class ActaPartidoService {
    * Este endpoint se llama cuando el vocal abre el acta y quiere pre-cargar
    * el listado de jugadores antes de editar manualmente lo que corresponda.
    */
-  async obtenerJugadoresDisponibles(partidoId: number, usuario: any) {
+  async obtenerJugadoresDisponibles(partidoId: number, usuario: any, accesoVocaliaValidado = false) {
     const partido = await this.partidoRepo.findOne({ where: { id: partidoId } });
     if (!partido) throw new NotFoundException('Partido no encontrado');
 
-    this.validarAcceso(partido, usuario);
+    if (!accesoVocaliaValidado) this.validarAcceso(partido, usuario);
 
     // Traer todos los jugadores habilitados de ambos equipos en esa categoría
     const jugadores = await this.jugadorCampeonatoRepo.find({
@@ -157,13 +169,19 @@ export class ActaPartidoService {
     partidoId: number,
     dto: GuardarAlineacionDto,
     usuario: any,
+    desdeVocalia = false,
   ): Promise<ActaAlineacion[]> {
     const partido = await this.partidoRepo.findOne({ where: { id: partidoId } });
     if (!partido) throw new NotFoundException('Partido no encontrado');
 
+    if (partido.noPresentacion && partido.noPresentacion !== 'ninguno') {
+      throw new BadRequestException('Un partido resuelto por no presentación no admite planilla de jugadores que jugaron.');
+    }
+
     this.validarAcceso(partido, usuario);
 
     this.validarPermisoEdicion(usuario);
+    await this.asegurarSinVocaliaAbierta(partidoId, desdeVocalia);
 
     const anteriores = await this.actaRepo.find({
       where: { partidoId, activo: true },
@@ -390,11 +408,13 @@ export class ActaPartidoService {
     partidoId: number,
     dto: GuardarInformePartidoDto,
     usuario: any,
+    desdeVocalia = false,
   ) {
     const partido = await this.partidoRepo.findOne({ where: { id: partidoId } });
     if (!partido) throw new NotFoundException('Partido no encontrado');
     this.validarAcceso(partido, usuario);
     this.validarPermisoEdicion(usuario);
+    await this.asegurarSinVocaliaAbierta(partidoId, desdeVocalia);
 
     // Upsert del informe general (uno por partido)
     let informe = await this.informeRepo.findOne({ where: { partidoId } });

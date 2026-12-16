@@ -22,6 +22,7 @@ import { EtapaGrupoEquipo } from './entities/etapa-grupo-equipo.entity';
 import { EtapaGrupoBonificacion } from './entities/etapa-grupo-bonificacion.entity';
 import { GenerarFixtureDto, GrupoFixtureDto } from './dto/generar-fixture.dto';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
+import { VocaliaSesion } from '../vocalias/entities/vocalia-en-vivo.entity';
 
 @Injectable()
 export class PartidosService {
@@ -38,6 +39,7 @@ export class PartidosService {
     private readonly golesService: GolesService,
     private readonly sancionesService: SancionesService,
     @Optional() private readonly notificacionesService?: NotificacionesService,
+    @Optional() @InjectRepository(VocaliaSesion) private readonly vocaliaSesiones?: Repository<VocaliaSesion>,
   ) {}
 
   async generarFixture(dto: GenerarFixtureDto, usuario: any) {
@@ -725,6 +727,12 @@ export class PartidosService {
     }
 
     const partido = await this.findOne(id);
+    if (this.vocaliaSesiones) {
+      const sesion = await this.vocaliaSesiones.findOne({ where: { partidoId: id } });
+      if (sesion && sesion.estado !== 'cerrada') {
+        throw new BadRequestException('Este partido tiene una vocalía en vivo abierta. Cierra o resuelve esa sesión antes de editar el partido.');
+      }
+    }
 
     if (partido.estado === 'jugado' && dto.estado && dto.estado !== 'jugado') {
       throw new BadRequestException('Un partido jugado no puede cambiarse de estado desde la edición normal. Use el flujo de anulación cuando esté disponible.');
@@ -803,6 +811,7 @@ export class PartidosService {
     id: number,
     dto: RegistrarResultadoDto,
     usuario: any,
+    desdeVocalia = false,
   ): Promise<Partido> {
     if (!['master', 'directivo_liga'].includes(usuario.role)) {
       throw new ForbiddenException(
@@ -811,6 +820,16 @@ export class PartidosService {
     }
 
     const partido = await this.findOne(id);
+    if (!desdeVocalia && this.vocaliaSesiones) {
+      const sesion = await this.vocaliaSesiones.findOne({ where: { partidoId: id } });
+      if (sesion && sesion.estado !== 'cerrada') {
+        throw new BadRequestException('Este partido tiene una vocalía en vivo abierta. Cierra esa vocalía antes de registrar un resultado manual.');
+      }
+    }
+
+    if (partido.noPresentacion && partido.noPresentacion !== 'ninguno') {
+      throw new BadRequestException('Este partido tiene una no presentación declarada. No se puede reemplazar con un resultado normal.');
+    }
 
     if (partido.estado === 'cancelado') {
       throw new BadRequestException(
@@ -834,12 +853,23 @@ export class PartidosService {
         'Para registrar un resultado por equipo expulsado debe indicar si el sancionado es local o visitante.',
       );
     }
+    const puntosAnulados = dto.puntosAnulados ?? 'ninguno';
+    if (puntosAnulados !== 'ninguno' && (dto.sancionado ?? 'ninguno') !== 'ninguno') {
+      throw new BadRequestException('No se puede combinar la anulación de puntos con una sanción administrativa que adjudica puntos al rival.');
+    }
+    const motivoAnulacionPuntos = dto.motivoAnulacionPuntos?.trim() ?? '';
+    if (puntosAnulados !== 'ninguno' && !motivoAnulacionPuntos) {
+      throw new BadRequestException('Indica el motivo de la resolución que anula los puntos del partido.');
+    }
 
     partido.golesLocal = dto.golesLocal;
     partido.golesVisitante = dto.golesVisitante;
     partido.bonificacionLocal = dto.bonificacionLocal ?? 0;
     partido.bonificacionVisitante = dto.bonificacionVisitante ?? 0;
     partido.sancionado = dto.sancionado ?? 'ninguno';
+    partido.puntosAnulados = puntosAnulados;
+    partido.motivoAnulacionPuntos = puntosAnulados === 'ninguno' ? null : motivoAnulacionPuntos;
+    partido.referenciaResolucionPuntos = puntosAnulados === 'ninguno' ? null : dto.referenciaResolucionPuntos?.trim() || null;
     partido.resultadoAdministrativoPorExpulsion = resultadoPorExpulsion;
     partido.estado = 'jugado';
     if (dto.observaciones) partido.observaciones = dto.observaciones;
@@ -1018,6 +1048,7 @@ export class PartidosService {
   }
 
   private async tieneInformacionRelacionada(partido: Partido): Promise<boolean> {
+    if (this.vocaliaSesiones && await this.vocaliaSesiones.count({ where: { partidoId: partido.id } })) return true;
     if (partido.estado === 'jugado' || partido.golesLocal != null || partido.golesVisitante != null) return true;
     const [goles, actas, incidencias] = await Promise.all([
       this.golesRepository.count({ where: { partidoId: partido.id } }),

@@ -13,6 +13,7 @@ import { Campeonato } from '../campeonatos/entities/campeonato.entity';
 import { SancionPartidoExcluido } from '../sanciones/entities/sancion-partido-excluido.entity';
 import { VocaliaPartido } from '../partidos/entities/vocalia-partido.entity';
 import { JugadorCampeonatosModule } from '../jugador-campeonatos/jugador-campeonatos.module';
+import { VocaliaSesion } from '../vocalias/entities/vocalia-en-vivo.entity';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { JugadorCampeonatosModule } from '../jugador-campeonatos/jugador-campeon
       Campeonato,
       SancionPartidoExcluido,
       VocaliaPartido,
+      VocaliaSesion,
     ]),
   ],
   controllers: [ActaPartidoController],

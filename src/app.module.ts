@@ -30,6 +30,7 @@ import { Rol } from './modules/auth/entities/rol.entity';
 import { Usuario } from './modules/auth/entities/usuario.entity';
 import { ReportesModule } from './modules/reportes/reportes.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
+import { VocaliasModule } from './modules/vocalias/vocalias.module';
 
 /**
  * Módulo raíz de la aplicación
@@ -75,6 +76,7 @@ import { NotificacionesModule } from './modules/notificaciones/notificaciones.mo
     PublicoModule,
     ReportesModule,
     NotificacionesModule,
+    VocaliasModule,
   ],
   controllers: [HealthController],
   providers: [DatabaseSeedService],

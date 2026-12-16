@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ReportesService } from './reportes.service';
 
 const queryBuilder = (resultado: any, metodo: 'getRawMany' | 'getMany' | 'getCount') => {
@@ -31,7 +31,7 @@ describe('ReportesService', () => {
 
   const crearServicio = (sobrescrituras: Record<string, any> = {}) => {
     const repositorios = {
-      campeonatos: { findOne: jest.fn().mockResolvedValue(campeonato) },
+      campeonatos: { findOne: jest.fn().mockResolvedValue(campeonato), find: jest.fn().mockResolvedValue([]) },
       categorias: { findOne: jest.fn() },
       partidos: {
         find: jest.fn().mockResolvedValue([]),
@@ -83,6 +83,120 @@ describe('ReportesService', () => {
         { role: 'directivo_liga', ligaId: 9 },
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('lista campeonatos comparables sin escribir ni actualizar sus estados', async () => {
+    const { servicio, repositorios } = crearServicio({
+      campeonatos: {
+        findOne: jest.fn(),
+        find: jest.fn().mockResolvedValue([{ id: 7, nombre: '2026', activo: false, estado: 'finalizado', fechaInicio: '2026-01-01', fechaFin: '2026-12-31' }]),
+      },
+    });
+
+    const opciones = await servicio.obtenerCampeonatosComparativa(2, { role: 'directivo_liga', ligaId: 2 });
+
+    expect(opciones).toEqual([{ id: 7, nombre: '2026', activo: false, estado: 'finalizado', fechaInicio: '2026-01-01', fechaFin: '2026-12-31' }]);
+    expect(repositorios.campeonatos.find).toHaveBeenCalledWith({
+      where: [
+        { ligaId: 2, activo: true, estado: expect.anything() },
+        { ligaId: 2, activo: false, estado: 'finalizado' },
+      ],
+      order: { fechaInicio: 'DESC', id: 'DESC' },
+    });
+    expect(repositorios.campeonatos.findOne).not.toHaveBeenCalled();
+  });
+
+  it('no permite listar campeonatos de otra liga para comparar', async () => {
+    const { servicio, repositorios } = crearServicio();
+
+    await expect(servicio.obtenerCampeonatosComparativa(9, { role: 'dirigente_equipo', ligaId: 2 }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(repositorios.campeonatos.find).not.toHaveBeenCalled();
+  });
+
+  it('lee un campeonato finalizado inactivo solo en la comparativa y conserva el alcance de liga', async () => {
+    const historico = { ...campeonato, activo: false, estado: 'finalizado' };
+    const buscarCampeonato = jest.fn().mockImplementation(({ where }) =>
+      Array.isArray(where) && where.some((criterio: any) => criterio.activo === false && criterio.estado === 'finalizado')
+        ? Promise.resolve(historico) : Promise.resolve(null),
+    );
+    const { servicio } = crearServicio({ campeonatos: { findOne: buscarCampeonato } });
+
+    const reporte = await servicio.obtenerReporteCampeonatoComparativa(
+      { campeonatoId: historico.id }, { role: 'directivo_liga', ligaId: historico.ligaId },
+    );
+    expect(reporte.contexto.campeonatoId).toBe(historico.id);
+    await expect(servicio.obtenerReporteCampeonato(
+      { campeonatoId: historico.id }, { role: 'directivo_liga', ligaId: historico.ligaId },
+    )).rejects.toBeInstanceOf(NotFoundException);
+    await expect(servicio.obtenerReporteCampeonatoComparativa(
+      { campeonatoId: historico.id }, { role: 'directivo_liga', ligaId: 9 },
+    )).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('identifica equipos programados aunque todavía no hayan jugado', async () => {
+    const { servicio } = crearServicio({
+      partidos: {
+        find: jest.fn().mockResolvedValue([{
+          id: 1, etapa: 'SEGUNDA ETAPA', jornada: 1, estado: 'programado',
+          equipoLocalId: 10, equipoVisitanteId: 20,
+          equipoLocal: { id: 10, nombre: 'Equipo A' },
+          equipoVisitante: { id: 20, nombre: 'Equipo B' },
+        }]),
+        createQueryBuilder: jest.fn().mockReturnValue(queryBuilder([], 'getRawMany')),
+      },
+    });
+
+    const reporte = await servicio.obtenerReporteCampeonato(
+      { campeonatoId: campeonato.id },
+      { role: 'master' },
+    );
+
+    expect(reporte.equiposConFixture).toEqual([10, 20]);
+    expect(reporte.rendimientoEquipos).toEqual(expect.arrayContaining([
+      expect.objectContaining({ equipoId: 10, pj: 0 }),
+      expect.objectContaining({ equipoId: 20, pj: 0 }),
+    ]));
+  });
+
+  it('agrupa tendencias por jornada y excluye partidos pendientes del promedio', async () => {
+    const { servicio } = crearServicio({
+      partidos: {
+        find: jest.fn().mockResolvedValue([
+          { id: 1, jornada: 1, estado: 'jugado', equipoLocalId: 10, equipoVisitanteId: 20,
+            equipoLocal: { nombre: 'Vasco' }, equipoVisitante: { nombre: 'Celtic' }, golesLocal: 2, golesVisitante: 1, sancionado: 'ninguno' },
+          { id: 2, jornada: 2, estado: 'programado', equipoLocalId: 10, equipoVisitanteId: 20,
+            equipoLocal: { nombre: 'Vasco' }, equipoVisitante: { nombre: 'Celtic' } },
+          { id: 3, jornada: 3, estado: 'jugado', equipoLocalId: 20, equipoVisitanteId: 10,
+            equipoLocal: { nombre: 'Celtic' }, equipoVisitante: { nombre: 'Vasco' }, golesLocal: 0, golesVisitante: 2, sancionado: 'ninguno' },
+        ]),
+        createQueryBuilder: jest.fn().mockReturnValue(queryBuilder([{ etapa: 'SEGUNDA ETAPA' }], 'getRawMany')),
+      },
+    });
+
+    const reporte = await servicio.obtenerTendencias(
+      { campeonatoId: campeonato.id, etapa: 'SEGUNDA ETAPA', equipoId: 10 },
+      { role: 'directivo_liga', ligaId: 2 },
+    );
+
+    expect(reporte.jornadas).toHaveLength(3);
+    expect(reporte.jornadas[0]).toMatchObject({ jornada: 1, jugados: 1, gf: 2, gc: 1, pg: 1, victoriasAcumuladasPorcentaje: 100 });
+    expect(reporte.jornadas[1]).toMatchObject({ jornada: 2, jugados: 0, pendientes: 1, promedioGoles: null, victoriasAcumuladasPorcentaje: 100 });
+    expect(reporte.jornadas[2]).toMatchObject({ jornada: 3, jugados: 1, gf: 2, gc: 0, pg: 1, jugadosAcumulados: 2 });
+  });
+
+  it('impide consultar tendencias de un equipo sin partidos en la etapa', async () => {
+    const { servicio } = crearServicio({
+      partidos: {
+        find: jest.fn().mockResolvedValue([]),
+        createQueryBuilder: jest.fn().mockReturnValue(queryBuilder([{ etapa: 'PRIMERA ETAPA' }], 'getRawMany')),
+      },
+    });
+
+    await expect(servicio.obtenerTendencias(
+      { campeonatoId: campeonato.id, etapa: 'PRIMERA ETAPA', equipoId: 99 },
+      { role: 'master' },
+    )).rejects.toThrow('El equipo no tiene partidos en la etapa seleccionada.');
   });
 
   it('impide que un dirigente consulte el reporte de otro equipo', async () => {

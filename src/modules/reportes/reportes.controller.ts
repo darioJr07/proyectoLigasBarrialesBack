@@ -5,6 +5,8 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { ConsultarReporteCampeonatoDto } from './dto/consultar-reporte-campeonato.dto';
 import { ConsultarReporteEquipoDto } from './dto/consultar-reporte-equipo.dto';
 import { ConsultarReporteJugadorDto } from './dto/consultar-reporte-jugador.dto';
+import { ConsultarTendenciasDto } from './dto/consultar-tendencias.dto';
+import { ConsultarCampeonatosComparativaDto } from './dto/consultar-campeonatos-comparativa.dto';
 import { ReportesService } from './reportes.service';
 
 @Controller('reportes')
@@ -16,6 +18,21 @@ export class ReportesController {
   @Get('campeonato')
   obtenerReporte(@Query() filtros: ConsultarReporteCampeonatoDto, @Request() req: any) {
     return this.reportesService.obtenerReporteCampeonato(filtros, req.user);
+  }
+
+  @Get('campeonato-comparativa')
+  obtenerReporteComparativa(@Query() filtros: ConsultarReporteCampeonatoDto, @Request() req: any) {
+    return this.reportesService.obtenerReporteCampeonatoComparativa(filtros, req.user);
+  }
+
+  @Get('campeonatos-opciones')
+  obtenerCampeonatosComparativa(@Query() filtros: ConsultarCampeonatosComparativaDto, @Request() req: any) {
+    return this.reportesService.obtenerCampeonatosComparativa(filtros.ligaId, req.user);
+  }
+
+  @Get('tendencias')
+  obtenerTendencias(@Query() filtros: ConsultarTendenciasDto, @Request() req: any) {
+    return this.reportesService.obtenerTendencias(filtros, req.user);
   }
 
   @Get('equipo')

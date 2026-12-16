@@ -180,6 +180,16 @@ export class Partido {
   @Column({ name: 'sancionado', type: 'varchar', length: 20, default: 'ninguno' })
   sancionado: 'ninguno' | 'local' | 'visitante';
 
+  /** Quita solo los puntos ganados por el marcador; conserva resultado, goles y PG/PE/PP. */
+  @Column({ name: 'puntos_anulados', type: 'varchar', length: 10, default: 'ninguno' })
+  puntosAnulados: 'ninguno' | 'local' | 'visitante' | 'ambos';
+
+  @Column({ name: 'motivo_anulacion_puntos', type: 'varchar', length: 500, nullable: true })
+  motivoAnulacionPuntos: string | null;
+
+  @Column({ name: 'referencia_resolucion_puntos', type: 'varchar', length: 150, nullable: true })
+  referenciaResolucionPuntos: string | null;
+
   /**
    * Identifica un resultado administrativo ocasionado por la expulsión del
    * equipo local o visitante. En este caso solo los jugadores sancionados del
@@ -187,6 +197,10 @@ export class Partido {
    */
   @Column({ name: 'resultado_administrativo_por_expulsion', type: 'boolean', default: false })
   resultadoAdministrativoPorExpulsion: boolean;
+
+  /** Resultado administrativo por falta del mínimo de jugadores al inicio. */
+  @Column({ name: 'no_presentacion', type: 'varchar', length: 10, default: 'ninguno' })
+  noPresentacion: 'ninguno' | 'local' | 'visitante' | 'ambos';
 
   /**
    * Observaciones o notas del partido. Ej: "partido suspendido por lluvia".

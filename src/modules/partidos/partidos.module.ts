@@ -20,6 +20,7 @@ import { VocaliaPartido } from './entities/vocalia-partido.entity';
 import { SolicitudHorario } from './entities/solicitud-horario.entity';
 import { SolicitudesHorarioService } from './solicitudes-horario.service';
 import { ProgramacionSeleccion } from './entities/programacion-seleccion.entity';
+import { VocaliaSesion } from '../vocalias/entities/vocalia-en-vivo.entity';
 
 /**
  * Módulo de Partidos
@@ -36,6 +37,7 @@ import { ProgramacionSeleccion } from './entities/programacion-seleccion.entity'
       EtapaGrupo, EtapaGrupoEquipo, EtapaGrupoBonificacion,
       VocaliaPartido,
       SolicitudHorario, ProgramacionSeleccion,
+      VocaliaSesion,
     ]),
     // GolesModule exporta GolesService, que PartidosService usa para registrar goles al guardar resultado
     GolesModule,

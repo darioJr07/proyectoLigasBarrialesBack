@@ -13,6 +13,9 @@ import { ReglaSancion } from '../sanciones/entities/regla-sancion.entity';
 import { Jugador } from '../jugadores/entities/jugador.entity';
 import { EtapaCompetencia } from '../partidos/entities/etapa-competencia.entity';
 import { JugadorCampeonato } from '../jugador-campeonatos/entities/jugador-campeonato.entity';
+import { VocaliaEvento, VocaliaJugador, VocaliaSesion } from '../vocalias/entities/vocalia-en-vivo.entity';
+
+type MarcadorVivo = { local: number; visitante: number; goles: VocaliaEvento[] };
 
 /**
  * Consultas expuestas al portal público.
@@ -45,7 +48,38 @@ export class PublicoService {
     private readonly jugadorCampeonatosRepository: Repository<JugadorCampeonato>,
     private readonly tablaPosicionesService: TablaPosicionesService,
     private readonly golesService: GolesService,
+    @InjectRepository(VocaliaSesion) private readonly sesionesVocalia: Repository<VocaliaSesion>,
+    @InjectRepository(VocaliaEvento) private readonly eventosVocalia: Repository<VocaliaEvento>,
+    @InjectRepository(VocaliaJugador) private readonly jugadoresVocalia: Repository<VocaliaJugador>,
   ) {}
+
+  private async marcadoresVivos(partidos: Partido[]): Promise<Map<number, MarcadorVivo>> {
+    const activos = partidos.filter(partido => partido.estado === 'en_juego');
+    if (!activos.length) return new Map();
+    const sesiones = await this.sesionesVocalia.find({ where: {
+      partidoId: In(activos.map(partido => partido.id)),
+      estado: In(['primer_tiempo', 'descanso', 'segundo_tiempo', 'revision']),
+    } });
+    if (!sesiones.length) return new Map();
+    const partidosPorId = new Map(activos.map(partido => [partido.id, partido]));
+    const marcadores = new Map<number, MarcadorVivo>(sesiones.map(sesion => [sesion.partidoId,
+      { local: 0, visitante: 0, goles: [] }]));
+    const goles = await this.eventosVocalia.find({ where: {
+      partidoId: In(sesiones.map(sesion => sesion.partidoId)), tipo: 'gol', activo: true,
+    } });
+    for (const gol of goles) {
+      const partido = partidosPorId.get(gol.partidoId);
+      const marcador = marcadores.get(gol.partidoId);
+      if (!partido || !marcador) continue;
+      const beneficiario = gol.tipoGol === 'autogol'
+        ? (gol.equipoId === partido.equipoLocalId ? partido.equipoVisitanteId : partido.equipoLocalId)
+        : gol.equipoId;
+      if (beneficiario === partido.equipoLocalId) marcador.local++;
+      else if (beneficiario === partido.equipoVisitanteId) marcador.visitante++;
+      marcador.goles.push(gol);
+    }
+    return marcadores;
+  }
 
   async listarLigas() {
     const ligas = await this.ligasRepository.find({
@@ -114,6 +148,8 @@ export class PublicoService {
       if (actual === undefined || partido.jornada < actual) jornadaActual.set(clave, partido.jornada);
     }
 
+    const marcadores = await this.marcadoresVivos(partidos);
+
     return partidos
       .sort((a, b) => {
         const prioridadEstado = (partido: Partido) => partido.estado === 'en_juego' ? 0 : 1;
@@ -130,6 +166,9 @@ export class PublicoService {
       .map(partido => ({
         id: partido.id, jornada: partido.jornada, fechaPartido: partido.fechaPartido, horaPartido: partido.horaPartido,
         estado: partido.estado, categoriaNombre: partido.categoria?.nombre ?? '', campeonatoNombre: partido.campeonato?.nombre ?? '',
+        golesLocal: marcadores.get(partido.id)?.local ?? null,
+        golesVisitante: marcadores.get(partido.id)?.visitante ?? null,
+        enVivo: marcadores.has(partido.id),
         equipoLocal: partido.equipoLocal ? { id: partido.equipoLocal.id, nombre: partido.equipoLocal.nombre, imagen: partido.equipoLocal.imagen } : null,
         equipoVisitante: partido.equipoVisitante ? { id: partido.equipoVisitante.id, nombre: partido.equipoVisitante.nombre, imagen: partido.equipoVisitante.imagen } : null,
       }));
@@ -138,14 +177,36 @@ export class PublicoService {
   async consultarPosiciones(campeonatoId: number, categoriaId: number, etapa: string, grupoId?: number) {
     await this.buscarCategoriaPublica(campeonatoId, categoriaId);
 
-    const tabla = await this.tablaPosicionesService.calcular(campeonatoId, categoriaId, etapa, grupoId);
+    const tablaOficial = await this.tablaPosicionesService.calcular(campeonatoId, categoriaId, etapa, grupoId);
+    const tabla = tablaOficial.map(fila => ({ ...fila, provisional: false }));
+    const partidosVivos = await this.partidosRepository.find({ where: {
+      campeonatoId, categoriaId, etapa, estado: 'en_juego', activo: true,
+    } });
+    const marcadores = await this.marcadoresVivos(partidosVivos);
+    const filas = new Map(tabla.map(fila => [fila.equipoId, fila]));
+    for (const partido of partidosVivos) {
+      const marcador = marcadores.get(partido.id);
+      const local = filas.get(partido.equipoLocalId);
+      const visitante = filas.get(partido.equipoVisitanteId);
+      if (!marcador || !local || !visitante) continue; // No mezclar grupos diferentes.
+      local.pj++; visitante.pj++;
+      local.gf += marcador.local; local.gc += marcador.visitante;
+      visitante.gf += marcador.visitante; visitante.gc += marcador.local;
+      if (marcador.local > marcador.visitante) { local.pg++; local.puntos += 3; visitante.pp++; }
+      else if (marcador.visitante > marcador.local) { visitante.pg++; visitante.puntos += 3; local.pp++; }
+      else { local.pe++; visitante.pe++; local.puntos++; visitante.puntos++; }
+      local.dg = local.gf - local.gc; visitante.dg = visitante.gf - visitante.gc;
+      local.provisional = true; visitante.provisional = true;
+    }
+    tabla.sort((a, b) => b.puntos - a.puntos || b.dg - a.dg || b.gf - a.gf || a.equipoNombre.localeCompare(b.equipoNombre));
     const equipos = await this.equiposRepository.find({
       where: { id: In(tabla.map(fila => fila.equipoId)), activo: true },
     });
     const imagenes = new Map(equipos.map(equipo => [equipo.id, equipo.imagen]));
 
-    return tabla.map(fila => ({
+    return tabla.map((fila, indice) => ({
       ...fila,
+      posicion: indice + 1,
       equipoImagen: imagenes.get(fila.equipoId) ?? null,
     }));
   }
@@ -236,6 +297,7 @@ export class PublicoService {
     if (jornada !== undefined) consulta.andWhere('partido.jornada = :jornada', { jornada });
 
     const partidos = await consulta.getMany();
+    const marcadores = await this.marcadoresVivos(partidos);
     return partidos.map(partido => ({
       id: partido.id,
       jornada: partido.jornada,
@@ -243,8 +305,9 @@ export class PublicoService {
       horaPartido: partido.horaPartido,
       cancha: partido.cancha,
       estado: partido.estado,
-      golesLocal: partido.golesLocal,
-      golesVisitante: partido.golesVisitante,
+      golesLocal: marcadores.get(partido.id)?.local ?? partido.golesLocal,
+      golesVisitante: marcadores.get(partido.id)?.visitante ?? partido.golesVisitante,
+      enVivo: marcadores.has(partido.id),
       equipoLocal: partido.equipoLocal ? { id: partido.equipoLocal.id, nombre: partido.equipoLocal.nombre, imagen: partido.equipoLocal.imagen } : null,
       equipoVisitante: partido.equipoVisitante ? { id: partido.equipoVisitante.id, nombre: partido.equipoVisitante.nombre, imagen: partido.equipoVisitante.imagen } : null,
     }));
@@ -252,7 +315,42 @@ export class PublicoService {
 
   async listarGoleadores(campeonatoId: number, categoriaId: number) {
     await this.buscarCategoriaPublica(campeonatoId, categoriaId);
-    const goleadores = await this.golesService.getGoleadoresPorCategoria(campeonatoId, categoriaId);
+    const oficiales = await this.golesService.getGoleadoresPorCategoria(campeonatoId, categoriaId);
+    const partidosVivos = await this.partidosRepository.find({ where: {
+      campeonatoId, categoriaId, estado: 'en_juego', activo: true,
+    } });
+    const marcadores = await this.marcadoresVivos(partidosVivos);
+    const golesVivos = [...marcadores.values()].flatMap(marcador => marcador.goles)
+      .filter(gol => gol.tipoGol !== 'autogol' && gol.jugadorId != null && gol.equipoId != null);
+    const filas = new Map(oficiales.map(goleador => [goleador.jugadorId, { ...goleador }]));
+    const nuevosIds = [...new Set(golesVivos.map(gol => gol.jugadorId!))]
+      .filter(id => !filas.has(id));
+    const [jugadoresNuevos, equiposVivos, dorsalesVivos] = await Promise.all([
+      nuevosIds.length ? this.jugadoresRepository.find({ where: { id: In(nuevosIds), activo: true } }) : Promise.resolve([]),
+      golesVivos.length ? this.equiposRepository.find({ where: { id: In([...new Set(golesVivos.map(gol => gol.equipoId!))]), activo: true } }) : Promise.resolve([]),
+      golesVivos.length ? this.jugadoresVocalia.find({ where: { partidoId: In([...marcadores.keys()]) } }) : Promise.resolve([]),
+    ]);
+    const nombresJugadores = new Map(jugadoresNuevos.map(jugador => [jugador.id, jugador.nombre]));
+    const nombresEquipos = new Map(equiposVivos.map(equipo => [equipo.id, equipo.nombre]));
+    const dorsales = new Map(dorsalesVivos.map(jugador => [jugador.jugadorId, jugador.numeroCancha]));
+    for (const gol of golesVivos) {
+      const jugadorId = gol.jugadorId!;
+      const equipoId = gol.equipoId!;
+      const fila = filas.get(jugadorId) ?? {
+        posicion: 0, jugadorId, jugadorNombre: nombresJugadores.get(jugadorId) ?? `Jugador #${jugadorId}`,
+        equipoId, equipoNombre: nombresEquipos.get(equipoId) ?? `Equipo #${equipoId}`,
+        total: 0, penales: 0, autogoles: 0, numeroCancha: dorsales.get(jugadorId) ?? null,
+      };
+      fila.total++;
+      if (gol.tipoGol === 'penal') fila.penales++;
+      fila.equipoId = equipoId;
+      fila.equipoNombre = nombresEquipos.get(equipoId) ?? fila.equipoNombre;
+      fila.numeroCancha = dorsales.get(jugadorId) ?? fila.numeroCancha;
+      filas.set(jugadorId, fila);
+    }
+    const goleadores = [...filas.values()]
+      .sort((a, b) => b.total - a.total || a.jugadorNombre.localeCompare(b.jugadorNombre, 'es'))
+      .map((fila, indice) => ({ ...fila, posicion: indice + 1 }));
     const equipos = await this.equiposRepository.find({
       where: { id: In(goleadores.map(goleador => goleador.equipoId)), activo: true },
     });
@@ -270,6 +368,7 @@ export class PublicoService {
       equipoNombre: goleador.equipoNombre,
       equipoImagen: imagenes.get(goleador.equipoId) ?? null,
       total: goleador.total,
+      provisional: golesVivos.length > 0,
     }));
   }
 

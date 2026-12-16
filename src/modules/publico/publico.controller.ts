@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
+import { Controller, Get, Header, Param, ParseIntPipe, Query } from '@nestjs/common';
 import { PublicoService } from './publico.service';
 
 /**
@@ -19,6 +19,7 @@ export class PublicoController {
   }
 
   @Get('ligas/:ligaId/partidos-destacados')
+  @Header('Cache-Control', 'no-store')
   listarPartidosDestacados(@Param('ligaId', ParseIntPipe) ligaId: number) {
     return this.publicoService.listarPartidosDestacados(ligaId);
   }
@@ -29,6 +30,7 @@ export class PublicoController {
   }
 
   @Get('posiciones')
+  @Header('Cache-Control', 'no-store')
   consultarPosiciones(
     @Query('campeonatoId', ParseIntPipe) campeonatoId: number,
     @Query('categoriaId', ParseIntPipe) categoriaId: number,
@@ -69,6 +71,7 @@ export class PublicoController {
   }
 
   @Get('partidos')
+  @Header('Cache-Control', 'no-store')
   listarPartidos(
     @Query('campeonatoId', ParseIntPipe) campeonatoId: number,
     @Query('categoriaId', ParseIntPipe) categoriaId: number,
@@ -79,6 +82,7 @@ export class PublicoController {
   }
 
   @Get('goleadores')
+  @Header('Cache-Control', 'no-store')
   listarGoleadores(
     @Query('campeonatoId', ParseIntPipe) campeonatoId: number,
     @Query('categoriaId', ParseIntPipe) categoriaId: number,
